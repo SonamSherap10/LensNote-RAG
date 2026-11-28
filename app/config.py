@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # Credentials / optional integrations
     gemini_api_key: SecretStr
     groq_api_key: SecretStr
-    supabase_service_role_key: SecretStr
+    # supabase_service_role_key: SecretStr
 
     sentry_dsn: SecretStr | None = None
     redis_url: str | None = None
