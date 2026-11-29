@@ -7,11 +7,6 @@ class InputSanitizer:
     """
     Detects common prompt-injection patterns and performs
     basic input normalization.
-
-    Note:
-        Regex-based detection is heuristic. It cannot detect
-        every prompt injection and may occasionally produce
-        false positives.
     """
 
     INJECTION_PATTERNS = [
@@ -344,3 +339,6 @@ class SecurityPipeline:
         """
 
         return self.pii_detector.mask(text)
+
+
+
