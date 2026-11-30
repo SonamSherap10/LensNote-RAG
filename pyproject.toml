@@ -19,6 +19,7 @@ dependencies = [
     "pyjwt[crypto]>=2.15.1",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.34",
+    "redis>=8.2.0",
     "sentry-sdk[fastapi]>=3.0.1",
     "slowapi>=0.1.10",
     "structlog>=26.1.0",
