@@ -21,7 +21,7 @@ class ResponseCache:
     def __init__(
         self,
         redis_url: str = "redis://localhost:6379/0",
-        ttl_seconds: int = 300,
+        ttl_seconds: int = 3600,
     ):
         if ttl_seconds <= 0:
             raise ValueError("TTL must be greater than zero.")
