@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     max_retries: int = 3
 
     # Required database setting
-    supabase_url: str
+    supabase_url: SecretStr
+    supabase_service_role_key: SecretStr
 
     # Credentials / optional integrations
     gemini_api_key: SecretStr
