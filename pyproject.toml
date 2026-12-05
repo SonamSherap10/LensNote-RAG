@@ -15,6 +15,7 @@ dependencies = [
     "langchain-core>=1.8.5",
     "langchain-google-genai>=4.5.4",
     "langchain-groq>=1.2.1",
+    "langchain-text-splitters>=1.2.0",
     "langgraph>=1.2.25",
     "langsmith>=0.16.4",
     "markdown>=3.11.4",
