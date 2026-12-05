@@ -6,7 +6,7 @@ from app.config import settings
 
 
 def get_supabase_key() -> str:
-    key = settings.supabase_service_role_key
+    key = settings.supabase_service_role_key.get_secret_value()
 
     if isinstance(key, SecretStr):
         return key.get_secret_value()
