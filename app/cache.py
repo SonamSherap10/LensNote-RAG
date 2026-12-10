@@ -1,3 +1,4 @@
+
 import hashlib
 import json
 import logging
@@ -11,7 +12,13 @@ logger = logging.getLogger(__name__)
 
 
 class ResponseCache:
+    """
+    Asynchronous Redis response cache.
 
+    Cache identity includes user, topic, note, query and model.
+    Redis failures do not prevent the application from generating
+    a response through the normal RAG pipeline.
+    """
 
     def __init__(
         self,
@@ -23,8 +30,8 @@ class ResponseCache:
 
         self.ttl = ttl_seconds
         self.prefix = "lensnote"
+        self._closed = False
 
-        # Create the Redis client.
         self.redis: Redis = Redis.from_url(
             redis_url,
             decode_responses=True,
@@ -33,29 +40,24 @@ class ResponseCache:
             health_check_interval=30,
         )
 
-        # Keys used for tracking cache statistics.
         self.hits_key = f"{self.prefix}:stats:hits"
         self.misses_key = f"{self.prefix}:stats:misses"
 
     async def connect(self) -> bool:
-        """
-        Check whether Redis is reachable.
+        """Check whether Redis is reachable."""
 
-        Returns:
-            True if Redis is available.
-            False if Redis cannot be reached.
-        """
+        if self._closed:
+            logger.error("Cannot connect: Redis client is closed.")
+            return False
 
         try:
             await self.redis.ping()
 
             logger.info("Redis connection established.")
-
             return True
 
         except RedisError:
             logger.exception("Redis connection failed.")
-
             return False
 
     def _make_key(
@@ -66,19 +68,26 @@ class ResponseCache:
         note_id: str | None = None,
         model: str = "",
     ) -> str:
-        """
-        Generate a unique cache key.
+        """Generate an isolated, deterministic cache key."""
 
-        The key includes user, topic, note, query and model
-        information to avoid unrelated cache entries sharing
-        the same response.
-        """
+        if not query or not query.strip():
+            raise ValueError("Query cannot be empty.")
 
+        if not user_id or not user_id.strip():
+            raise ValueError("User ID cannot be empty.")
+
+        if not topic_id or not topic_id.strip():
+            raise ValueError("Topic ID cannot be empty.")
+
+        if note_id is not None and not note_id.strip():
+            raise ValueError("Note ID cannot be empty.")
+
+        # Normalize whitespace without changing query casing.
         normalized_query = re.sub(
             r"\s+",
             " ",
             query.strip(),
-        ).casefold()
+        )
 
         cache_identity = {
             "user_id": user_id,
@@ -100,6 +109,18 @@ class ResponseCache:
 
         return f"{self.prefix}:response:{hashed_key}"
 
+    async def _record_stat(self, stat_key: str) -> None:
+
+        try:
+            await self.redis.incr(stat_key)
+
+        except RedisError:
+            logger.warning(
+                "Unable to update Redis cache statistic: %s",
+                stat_key,
+                exc_info=True,
+            )
+
     async def get(
         self,
         query: str,
@@ -108,13 +129,7 @@ class ResponseCache:
         note_id: str | None = None,
         model: str = "",
     ) -> str | None:
-        """
-        Retrieve a cached response.
-
-        Returns:
-            Cached response if found.
-            None if the response does not exist or Redis fails.
-        """
+        """Retrieve a cached response."""
 
         key = self._make_key(
             query=query,
@@ -127,24 +142,20 @@ class ResponseCache:
         try:
             response = await self.redis.get(key)
 
-            if response is not None:
-
-                await self.redis.incr(self.hits_key)
-
-                logger.debug("Cache hit.")
-
-                return response
-
-            await self.redis.incr(self.misses_key)
-
-            logger.debug("Cache miss.")
-
-            return None
-
         except RedisError:
             logger.exception("Redis GET operation failed.")
-
             return None
+
+        if response is not None:
+            await self._record_stat(self.hits_key)
+
+            logger.debug("Cache hit.")
+            return response
+
+        await self._record_stat(self.misses_key)
+
+        logger.debug("Cache miss.")
+        return None
 
     async def set(
         self,
@@ -155,13 +166,10 @@ class ResponseCache:
         note_id: str | None = None,
         model: str = "",
     ) -> bool:
-        """
-        Store a response in Redis with automatic expiration.
+        """Store a response with automatic expiration."""
 
-        Returns:
-            True if the response was stored.
-            False if Redis is unavailable.
-        """
+        if not response or not response.strip():
+            raise ValueError("Response cannot be empty.")
 
         key = self._make_key(
             query=query,
@@ -179,21 +187,14 @@ class ResponseCache:
             )
 
             logger.debug("Response stored in Redis.")
-
             return True
 
         except RedisError:
             logger.exception("Redis SET operation failed.")
-
             return False
 
     async def get_stats(self) -> dict:
-        """
-        Retrieve cache performance statistics.
-
-        Statistics are stored in Redis and shared
-        across application instances.
-        """
+        """Retrieve cache performance statistics."""
 
         try:
             hits, misses = await self.redis.mget(
@@ -214,7 +215,6 @@ class ResponseCache:
 
             cached_entries = 0
 
-            # SCAN iterates over matching cache keys in batches.
             async for _ in self.redis.scan_iter(
                 match=f"{self.prefix}:response:*",
                 count=100,
@@ -229,7 +229,9 @@ class ResponseCache:
             }
 
         except (RedisError, ValueError):
-            logger.exception("Unable to retrieve cache statistics.")
+            logger.exception(
+                "Unable to retrieve cache statistics."
+            )
 
             return {
                 "hits": 0,
@@ -240,11 +242,7 @@ class ResponseCache:
             }
 
     async def clear(self) -> bool:
-        """
-        Delete all LensNote response cache entries.
-
-        Statistics are preserved.
-        """
+        """Delete all LensNote response entries, preserving statistics."""
 
         try:
             async for key in self.redis.scan_iter(
@@ -254,21 +252,20 @@ class ResponseCache:
                 await self.redis.delete(key)
 
             logger.info("Response cache cleared.")
-
             return True
 
         except RedisError:
             logger.exception("Unable to clear response cache.")
-
             return False
 
     async def close(self) -> None:
-        """
-        Close the Redis connection pool.
-        """
+        """Close the Redis connection pool safely."""
+
+        if self._closed:
+            return
+
+        self._closed = True
 
         await self.redis.aclose()
 
-
-
-
+        logger.info("Redis connection closed.")
