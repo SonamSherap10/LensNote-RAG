@@ -11,12 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 class ResponseCache:
-    """
-    Asynchronous Redis response cache.
 
-    Redis stores responses outside the FastAPI process.
-    Multiple FastAPI instances can share the same cache.
-    """
 
     def __init__(
         self,

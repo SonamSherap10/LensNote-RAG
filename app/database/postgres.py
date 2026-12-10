@@ -20,7 +20,7 @@ async def open_db_pool() -> None:
 
     settings = get_settings()
 
-    _pool = AsyncConnectionPool(
+    pool = AsyncConnectionPool(
         conninfo=settings.supabase_url.get_secret_value(),
         min_size=1,
         max_size=5,
@@ -28,8 +28,17 @@ async def open_db_pool() -> None:
         open=False,
     )
 
-    # Open the pool and wait until its initial connections are ready.
-    await _pool.open(wait=True)
+    try:
+        # Wait until the initial connections are ready.
+        await pool.open(wait=True)
+
+    except Exception:
+        # Clean up a pool whose initialization failed.
+        await pool.close()
+        raise
+
+    # Only publish the pool after successful initialization.
+    _pool = pool
 
     print("PostgreSQL connection pool opened")
 
@@ -41,11 +50,17 @@ async def close_db_pool() -> None:
 
     global _pool
 
-    if _pool is not None:
-        await _pool.close()
-        _pool = None
+    if _pool is None:
+        return
 
-        print("PostgreSQL connection pool closed")
+    pool = _pool
+
+    # Reset the global reference so repeated calls are harmless.
+    _pool = None
+
+    await pool.close()
+
+    print("PostgreSQL connection pool closed")
 
 
 def get_db_pool() -> AsyncConnectionPool:
