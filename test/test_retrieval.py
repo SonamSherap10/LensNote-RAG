@@ -8,7 +8,8 @@ from app.services.retrieval import retrieve_chunks
 
 
 # Use an existing Supabase Auth user.
-TEST_USER_ID = UUID("")
+TEST_USER_ID = UUID(os.environ["LENSNOTE_TEST_USER_ID"])
+
 
 
 # Custom test data.
