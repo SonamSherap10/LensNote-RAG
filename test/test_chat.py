@@ -14,8 +14,7 @@ from app.database.postgres import open_db_pool, close_db_pool
 
 from test import test_retrieval
 
-
-TEST_USER_ID = UUID("7d505a0c-4ea1-49f1-a34a-c0c16783e5cd")
+TEST_USER_ID = UUID(os.environ["LENSNOTE_TEST_USER_ID"])
 
 TEST_QUESTION = (
     "How do computers learn patterns from data?"
