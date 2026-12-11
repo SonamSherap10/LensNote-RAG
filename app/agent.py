@@ -1,4 +1,3 @@
-
 """
 LangGraph RAG agent for LensNote.
 
@@ -9,9 +8,9 @@ Features:
 - Configurable retries for the primary model.
 - Context-grounded responses.
 - Graceful error handling.
+- Tracks token usage and model attempts across retries/fallback.
 """
 
-import logging
 from typing import Annotated, Optional, Any
 from uuid import UUID
 
@@ -32,9 +31,9 @@ from langchain_groq import ChatGroq
 
 from app.config import get_settings
 from app.services.retrieval import retrieve_chunks
+from app.monitoring import get_logger
 
-
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 # =========================================================
@@ -64,6 +63,13 @@ class AgentState(TypedDict):
     # LLM execution information.
     retry_count: int
     model_used: str
+
+    # Token usage across all model attempts.
+    input_tokens: int
+    output_tokens: int
+
+    # History of primary and fallback model attempts.
+    model_attempts: list[dict]
 
 
 # =========================================================
@@ -207,9 +213,7 @@ RETRIEVED NOTE CONTEXT:
 
             except Exception as exc:
 
-                logger.exception(
-                    "Note retrieval failed."
-                )
+                logger.exception("Note retrieval failed.")
 
                 return {
                     "error": str(exc),
@@ -222,7 +226,8 @@ RETRIEVED NOTE CONTEXT:
 
         async def process_primary(state: AgentState) -> dict:
             """
-            Generate an answer using Gemini.
+            Generate an answer using Gemini and record
+            usage metadata for this individual attempt.
             """
 
             try:
@@ -236,13 +241,26 @@ RETRIEVED NOTE CONTEXT:
                     *state["messages"],
                 ]
 
-                response = await self.primary_llm.ainvoke(
-                    messages
-                )
+                response = await self.primary_llm.ainvoke(messages)
+
+                # LangChain AIMessage usage_metadata normally contains
+                # input_tokens, output_tokens, and total_tokens.
+                usage = getattr(response, "usage_metadata", None) or {}
+                input_tokens = int(usage.get("input_tokens") or 0)
+                output_tokens = int(usage.get("output_tokens") or 0)
+
+                attempt = {
+                    "model": self.primary_model,
+                    "status": "success",
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                }
 
                 logger.info(
-                    "Primary model succeeded: %s",
+                    "Primary model succeeded: %s (input_tokens=%d, output_tokens=%d)",
                     self.primary_model,
+                    input_tokens,
+                    output_tokens,
                 )
 
                 return {
@@ -250,6 +268,9 @@ RETRIEVED NOTE CONTEXT:
                     "error": None,
                     "error_stage": None,
                     "model_used": self.primary_model,
+                    "input_tokens": state["input_tokens"] + input_tokens,
+                    "output_tokens": state["output_tokens"] + output_tokens,
+                    "model_attempts": state["model_attempts"] + [attempt],
                 }
 
             except Exception as exc:
@@ -259,11 +280,20 @@ RETRIEVED NOTE CONTEXT:
                     self.primary_model,
                 )
 
+                attempt = {
+                    "model": self.primary_model,
+                    "status": "failed",
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "error": str(exc),
+                }
+
                 return {
                     "error": str(exc),
                     "error_stage": "primary_llm",
                     "retry_count": state["retry_count"] + 1,
                     "model_used": "",
+                    "model_attempts": state["model_attempts"] + [attempt],
                 }
 
         # -----------------------------------------------
@@ -286,13 +316,24 @@ RETRIEVED NOTE CONTEXT:
                     *state["messages"],
                 ]
 
-                response = await self.fallback_llm.ainvoke(
-                    messages
-                )
+                response = await self.fallback_llm.ainvoke(messages)
+
+                usage = getattr(response, "usage_metadata", None) or {}
+                input_tokens = int(usage.get("input_tokens") or 0)
+                output_tokens = int(usage.get("output_tokens") or 0)
+
+                attempt = {
+                    "model": self.fallback_model,
+                    "status": "success",
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                }
 
                 logger.info(
-                    "Fallback model succeeded: %s",
+                    "Fallback model succeeded: %s (input_tokens=%d, output_tokens=%d)",
                     self.fallback_model,
+                    input_tokens,
+                    output_tokens,
                 )
 
                 return {
@@ -300,6 +341,9 @@ RETRIEVED NOTE CONTEXT:
                     "error": None,
                     "error_stage": None,
                     "model_used": self.fallback_model,
+                    "input_tokens": state["input_tokens"] + input_tokens,
+                    "output_tokens": state["output_tokens"] + output_tokens,
+                    "model_attempts": state["model_attempts"] + [attempt],
                 }
 
             except Exception as exc:
@@ -309,10 +353,19 @@ RETRIEVED NOTE CONTEXT:
                     self.fallback_model,
                 )
 
+                attempt = {
+                    "model": self.fallback_model,
+                    "status": "failed",
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "error": str(exc),
+                }
+
                 return {
                     "error": str(exc),
                     "error_stage": "fallback_llm",
                     "model_used": "",
+                    "model_attempts": state["model_attempts"] + [attempt],
                 }
 
         # -----------------------------------------------
@@ -432,22 +485,15 @@ RETRIEVED NOTE CONTEXT:
         """
         Entry point for the FastAPI application.
 
-        Returns:
-            {
-                "response": str,
-                "model_used": str,
-                "error": str | None,
-                "sources": list
-            }
+        Returns response text, model information, token usage,
+        model attempt history, errors, and source metadata.
         """
 
         if not question or not question.strip():
             raise ValueError("Question cannot be empty.")
 
         initial_state: AgentState = {
-            "messages": [
-                HumanMessage(content=question)
-            ],
+            "messages": [HumanMessage(content=question)],
             "user_id": user_id,
             "topic_id": topic_id,
             "question": question,
@@ -456,15 +502,15 @@ RETRIEVED NOTE CONTEXT:
             "error_stage": None,
             "retry_count": 0,
             "model_used": "",
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "model_attempts": [],
         }
 
-        result = await self.graph.ainvoke(
-            initial_state
-        )
+        result = await self.graph.ainvoke(initial_state)
 
         final_message = result["messages"][-1]
 
-        # Return source metadata for the frontend.
         sources = [
             {
                 "note_id": str(chunk["note_id"]),
@@ -476,16 +522,18 @@ RETRIEVED NOTE CONTEXT:
         ]
 
         return {
-            "response": self._content_to_text(
-                final_message.content
-            ),
-            "model_used": result.get(
-                "model_used",
-                "unknown",
-            ),
+            "response": self._content_to_text(final_message.content),
+            "model_used": result.get("model_used", "unknown"),
             "error": result.get("error"),
             "error_stage": result.get("error_stage"),
             "sources": sources,
+            "input_tokens": result.get("input_tokens", 0),
+            "output_tokens": result.get("output_tokens", 0),
+            "total_tokens": (
+                result.get("input_tokens", 0)
+                + result.get("output_tokens", 0)
+            ),
+            "model_attempts": result.get("model_attempts", []),
         }
 
     # =====================================================
