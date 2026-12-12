@@ -147,9 +147,8 @@ The RAG service does not need to own user registration or password authenticatio
 | Authentication | Supabase JWT | Verify authenticated requests |
 | Validation | Pydantic | Validate request and response data |
 | Testing | pytest / pytest-asyncio | Automated tests |
-| Metrics/logging | Application metrics and structured logs | Operational visibility |
+| Metrics/logging | Prometheus and structured logs | Operational visibility |
 
-Model identifiers and provider settings are configuration values. Use the values in the deployed environment rather than assuming that a model name in this document is permanently current.
 
 ---
 
@@ -235,7 +234,7 @@ Gemini is the primary model. Groq is the fallback model after the primary model'
 
 ## Project structure
 
-The project is organized by responsibility. The following is a conceptual overview; keep the actual directory names in the repository as the source of truth.
+The project is organized by responsibility. The following is a conceptual overview; 
 
 ```text
 LensNote-RAG/
@@ -272,7 +271,7 @@ LensNote-RAG/
 │   ├── test_retrieval.py
 │   └── test_security.py
 │
-├── .env                        # Local secrets; never commit
+├── .env                        # Local secrets;
 ├── .env.example                # Safe configuration template
 ├── pyproject.toml
 ├── uv.lock
@@ -301,7 +300,7 @@ Redis is an optional performance dependency. The application is designed so that
 Clone the repository:
 
 ```bash
-git clone <YOUR_REPOSITORY_URL>
+git clone https://github.com/SonamSherap10/LensNote-RAG
 cd LensNote-RAG
 ```
 
@@ -345,7 +344,7 @@ The exact setting names are defined in `app/config.py`. The following table desc
 | `VERSION` | Application version |
 | `SENTRY_DSN` | Optional error-monitoring DSN, if Sentry is enabled |
 
-Example template (replace or remove names to match `app/config.py` exactly):
+
 
 ```env
 # Application
@@ -377,9 +376,7 @@ MAX_RETRIES=3
 SENTRY_DSN=
 ```
 
-**Important:** Do not copy this example blindly if your settings class uses different environment variable names. The Pydantic settings class in `app/config.py` is authoritative. The database URL must be a PostgreSQL connection string accepted by psycopg, not a Supabase HTTP project URL.
-
-If the application stores the database URL as a Pydantic `SecretStr`, retrieve the actual value using `get_secret_value()` when passing it to the database driver.
+**Important:** Do not copy this example blindly if your settings class uses different environment variable names. The Pydantic settings class in `app/config.py` is authoritative. 
 
 ---
 
@@ -969,7 +966,7 @@ Chunk -> Embed -> Store vectors
 Node.js records/handles ingestion result
 ```
 
-The main backend should decide how to handle an ingestion failure. For example, it can record that the note is pending indexing and retry ingestion later. A note being saved successfully and a note being searchable are separate states.
+The main backend decides how to handle an ingestion failure. For example, it can record that the note is pending indexing and retry ingestion later. A note being saved successfully and a note being searchable are separate states.
 
 ### Example: calling with Axios
 
@@ -1110,8 +1107,6 @@ Logs should be used to investigate:
 - Security rejections.
 - Database connection failures.
 - Unexpected request errors.
-
-Avoid logging full private note content or sensitive user data.
 
 ---
 
@@ -1267,7 +1262,3 @@ LensNote's RAG backend follows these principles:
 7. **Testability:** core services and API behavior are covered by automated tests.
 
 ---
-
-## License
-
-Add the license used by this repository here.
