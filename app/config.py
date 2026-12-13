@@ -24,6 +24,7 @@ class Settings(BaseSettings):
 
     # Required database setting
     supabase_url: SecretStr
+    supabase_project_url: str
     supabase_service_role_key: SecretStr
 
     # Credentials / optional integrations
