@@ -3,8 +3,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
-
+from pydantic import BaseModel, Field, field_validator
 
 class ChatRequest(BaseModel):
     question: str = Field(
@@ -28,6 +27,17 @@ class ChatRequest(BaseModel):
         default=None,
         description="Optional ID for an existing conversation."
     )
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Question cannot be empty.")
+
+        return value
+
 
 
 class SourceDocument(BaseModel):
