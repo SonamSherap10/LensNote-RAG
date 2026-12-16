@@ -28,6 +28,8 @@ async def test_agent():
 
     topic_id = None
     note_id = None
+    second_note_id = None
+    pool_open = False
 
     print("=" * 65)
     print("Testing LensNote Complete RAG Agent")
@@ -37,16 +39,21 @@ async def test_agent():
 
         # 1. Open database connection.
         await open_db_pool()
+        pool_open = True
 
         print("\n[1] Database connection established.")
 
         # 2. Create temporary test data.
-        topic_id, note_id = await create_test_data()
+        topic_id, note_id, second_note_id = await create_test_data()
 
-        print("[2] Temporary note and topic created.")
+        print("[2] Temporary topic and notes created.")
 
-        # 3. Generate embeddings and insert chunks.
-        await insert_test_chunks(topic_id, note_id)
+        # 3. Generate embeddings and insert chunks into the first note.
+        await insert_test_chunks(
+            topic_id,
+            note_id,
+            TEST_CHUNKS,
+        )
 
         print("[3] Test chunks inserted successfully.")
 
@@ -63,6 +70,7 @@ async def test_agent():
             question=TEST_QUESTION,
             user_id=TEST_USER_ID,
             topic_id=topic_id,
+            note_id=note_id,
         )
 
         # 6. Display response.
@@ -118,7 +126,7 @@ async def test_agent():
         )
 
         assert all(
-            UUID(source["note_id"]) == note_id
+            UUID(str(source["note_id"])) == note_id
             for source in sources
         ), "Agent retrieved a source outside the test note."
 
@@ -128,16 +136,24 @@ async def test_agent():
 
     finally:
 
-        # 9. Clean up temporary data.
-        if topic_id is not None and note_id is not None:
+        try:
+            # 9. Clean up temporary data.
+            if (
+                pool_open
+                and topic_id is not None
+                and note_id is not None
+                and second_note_id is not None
+            ):
+                await cleanup_test_data(
+                    topic_id,
+                    [note_id, second_note_id],
+                )
 
-            await cleanup_test_data(
-                topic_id,
-                note_id,
-            )
+        finally:
 
-        # 10. Close database pool.
-        await close_db_pool()
+            # 10. Close database pool.
+            if pool_open:
+                await close_db_pool()
 
 
 if __name__ == "__main__":
