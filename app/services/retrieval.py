@@ -1,4 +1,6 @@
+
 from uuid import UUID
+
 from app.database.postgres import get_db_pool
 from app.services.embedding import embedding_service
 
@@ -7,11 +9,12 @@ async def retrieve_chunks(
     user_id: UUID,
     question: str,
     topic_id: UUID | None = None,
+    note_id: UUID | None = None,
     match_threshold: float = 0.5,
     match_count: int = 5,
 ) -> list[dict]:
 
-    # 1. Validate the input.
+    # 1. Validate input.
     if not question or not question.strip():
         raise ValueError("Question cannot be empty.")
 
@@ -56,6 +59,7 @@ async def retrieve_chunks(
                 %s,
                 %s,
                 %s,
+                %s,
                 %s
             )
             """,
@@ -65,6 +69,7 @@ async def retrieve_chunks(
                 match_count,
                 user_id,
                 topic_id,
+                note_id,
             ),
         )
 
