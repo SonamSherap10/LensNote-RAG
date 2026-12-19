@@ -1,8 +1,13 @@
+
 import asyncio
 import os
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from app.database.postgres import open_db_pool, close_db_pool, get_db_pool
+from app.database.postgres import (
+    open_db_pool,
+    close_db_pool,
+    get_db_pool,
+)
 from app.services.embedding import embedding_service
 from app.services.retrieval import retrieve_chunks
 
@@ -10,9 +15,11 @@ from app.services.retrieval import retrieve_chunks
 # Use an existing Supabase Auth user.
 TEST_USER_ID = UUID(os.environ["LENSNOTE_TEST_USER_ID"])
 
+# A UUID that should not belong to a real user.
+OTHER_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
 
 
-# Custom test data.
+# Custom test data for the first note.
 TEST_CHUNKS = [
     (
         "Machine learning allows computers to learn patterns "
@@ -32,18 +39,33 @@ TEST_CHUNKS = [
     ),
 ]
 
+# Custom test data for the second note.
+SECOND_NOTE_CHUNKS = [
+    (
+        "Deep learning uses multiple layers of neural networks "
+        "to learn complex patterns from large datasets."
+    ),
+    (
+        "Machine learning models improve their predictions "
+        "by learning from training data."
+    ),
+]
+
 TEST_QUESTION = "How do computers learn patterns from data?"
 
 
 async def create_test_data():
     """
-    Create a temporary topic and note, then insert test chunks.
+    Create one temporary topic and two notes inside it.
 
     Returns:
-        topic_id, note_id
+        topic_id, note_id, second_note_id
     """
 
     pool = get_db_pool()
+
+    # Generate a unique topic title for every test execution.
+    topic_title = f"Retrieval Integration Test {uuid4()}"
 
     async with pool.connection() as conn:
 
@@ -61,13 +83,13 @@ async def create_test_data():
                 """,
                 (
                     TEST_USER_ID,
-                    "Retrieval Integration Test",
+                    topic_title,
                 ),
             )
 
             topic_id = (await cursor.fetchone())[0]
 
-            # 2. Create a temporary note.
+            # 2. Create the first note.
             cursor = await conn.execute(
                 """
                 INSERT INTO public.notes (
@@ -82,32 +104,58 @@ async def create_test_data():
                 (
                     TEST_USER_ID,
                     topic_id,
-                    "Retrieval Test Note",
+                    "Retrieval Test Note 1",
                     "\n\n".join(TEST_CHUNKS),
                 ),
             )
 
             note_id = (await cursor.fetchone())[0]
 
-    return topic_id, note_id
+            # 3. Create the second note under the same topic.
+            cursor = await conn.execute(
+                """
+                INSERT INTO public.notes (
+                    user_id,
+                    topic_id,
+                    title,
+                    content_markdown
+                )
+                VALUES (%s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    TEST_USER_ID,
+                    topic_id,
+                    "Retrieval Test Note 2",
+                    "\n\n".join(SECOND_NOTE_CHUNKS),
+                ),
+            )
+
+            second_note_id = (await cursor.fetchone())[0]
+
+    return topic_id, note_id, second_note_id
 
 
-async def insert_test_chunks(topic_id, note_id):
+async def insert_test_chunks(topic_id, note_id, chunks):
     """
-    Generate embeddings and insert custom chunks into PostgreSQL.
+    Generate embeddings and insert chunks into PostgreSQL.
     """
 
     pool = get_db_pool()
 
     # Generate document embeddings.
-    embeddings = await embedding_service.embed_documents(
-        TEST_CHUNKS
-    )
+    embeddings = await embedding_service.embed_documents(chunks)
+
+    if len(embeddings) != len(chunks):
+        raise ValueError(
+            "The number of generated embeddings does not match "
+            "the number of chunks."
+        )
 
     rows = []
 
     for index, (chunk, embedding) in enumerate(
-        zip(TEST_CHUNKS, embeddings)
+        zip(chunks, embeddings)
     ):
 
         vector_literal = (
@@ -156,14 +204,14 @@ async def insert_test_chunks(topic_id, note_id):
                     rows,
                 )
 
-    print(f"Inserted {len(rows)} test chunks.")
+    print(f"Inserted {len(rows)} chunks for note {note_id}.")
 
 
-async def cleanup_test_data(topic_id, note_id):
+async def cleanup_test_data(topic_id, note_ids):
     """
     Delete temporary test data.
 
-    Deleting the note cascades to its chunks.
+    Deleting notes cascades to their chunks.
     Deleting the topic removes the temporary topic.
     """
 
@@ -173,14 +221,16 @@ async def cleanup_test_data(topic_id, note_id):
 
         async with conn.transaction():
 
-            await conn.execute(
-                """
-                DELETE FROM public.notes
-                WHERE id = %s
-                  AND user_id = %s
-                """,
-                (note_id, TEST_USER_ID),
-            )
+            for note_id in note_ids:
+
+                await conn.execute(
+                    """
+                    DELETE FROM public.notes
+                    WHERE id = %s
+                      AND user_id = %s
+                    """,
+                    (note_id, TEST_USER_ID),
+                )
 
             await conn.execute(
                 """
@@ -198,6 +248,8 @@ async def test_retrieval():
 
     topic_id = None
     note_id = None
+    second_note_id = None
+    pool_open = False
 
     print("=" * 60)
     print("Testing LensNote Retrieval Pipeline")
@@ -207,21 +259,20 @@ async def test_retrieval():
 
         # 1. Open PostgreSQL pool.
         await open_db_pool()
+        pool_open = True
 
         print("\n[1] PostgreSQL connection successful.")
 
-        # 2. Create temporary topic and note.
-        topic_id, note_id = await create_test_data()
+        # 2. Create temporary topic and two notes.
+        topic_id, note_id, second_note_id = await create_test_data()
 
-        print("\n[2] Temporary topic and note created.")
+        print("\n[2] Temporary topic and notes created.")
 
         # 3. Test retrieval when the topic has no chunks.
         empty_results = await retrieve_chunks(
             user_id=TEST_USER_ID,
             question=TEST_QUESTION,
             topic_id=topic_id,
-            match_threshold=0.5,
-            match_count=5,
         )
 
         print("\n[3] Testing empty retrieval.")
@@ -232,16 +283,27 @@ async def test_retrieval():
 
         print("PASS: Empty retrieval handled correctly.")
 
-        # 4. Generate embeddings and insert test chunks.
-        await insert_test_chunks(topic_id, note_id)
+        # 4. Insert chunks into both notes.
+        await insert_test_chunks(
+            topic_id,
+            note_id,
+            TEST_CHUNKS,
+        )
 
-        # 5. Test actual vector retrieval.
+        await insert_test_chunks(
+            topic_id,
+            second_note_id,
+            SECOND_NOTE_CHUNKS,
+        )
+
+        # 5. Test vector retrieval from the first note.
         print("\n[4] Testing vector retrieval.")
 
         results = await retrieve_chunks(
             user_id=TEST_USER_ID,
             question=TEST_QUESTION,
             topic_id=topic_id,
+            note_id=note_id,
             match_threshold=0.5,
             match_count=3,
         )
@@ -255,7 +317,6 @@ async def test_retrieval():
             print(f"Similarity: {result['similarity']:.4f}")
             print(f"Content: {result['content']}")
 
-        # 6. Verify results.
         assert len(results) > 0, (
             "No relevant chunks were retrieved."
         )
@@ -267,21 +328,82 @@ async def test_retrieval():
         for result in results:
 
             assert result["note_id"] == note_id
+            assert result["similarity"] >= 0.5
 
-            assert result["similarity"] > 0.5
+        print("PASS: Vector retrieval works.")
+        print("PASS: Note-specific retrieval works.")
 
-        print("\nPASS: Vector retrieval works.")
+        # 6. Test retrieval from the second note.
+        print("\n[5] Testing second note filtering.")
 
-        # 7. Verify topic filtering.
-        for result in results:
-            assert result["note_id"] == note_id
+        second_note_results = await retrieve_chunks(
+            user_id=TEST_USER_ID,
+            question=TEST_QUESTION,
+            topic_id=topic_id,
+            note_id=second_note_id,
+            match_threshold=-1.0,
+            match_count=10,
+        )
 
-        print("PASS: Topic-scoped retrieval works.")
+        assert len(second_note_results) == len(SECOND_NOTE_CHUNKS)
 
-        # 8. Test invalid input.
-        print("\n[5] Testing input validation.")
+        for result in second_note_results:
+            assert result["note_id"] == second_note_id
+
+        print("PASS: Second note returns only its own chunks.")
+
+        # 7. Test topic-wide retrieval without note_id.
+        print("\n[6] Testing topic-wide retrieval.")
+
+        topic_results = await retrieve_chunks(
+            user_id=TEST_USER_ID,
+            question=TEST_QUESTION,
+            topic_id=topic_id,
+            note_id=None,
+            match_threshold=-1.0,
+            match_count=20,
+        )
+
+        retrieved_note_ids = {
+            result["note_id"]
+            for result in topic_results
+        }
+
+        expected_note_ids = {
+            note_id,
+            second_note_id,
+        }
+
+        assert retrieved_note_ids == expected_note_ids, (
+            "Expected chunks from both notes in the topic."
+        )
+
+        print("PASS: Topic-wide retrieval returns both notes.")
+
+        # 8. Test user isolation.
+        print("\n[7] Testing user isolation.")
+
+        other_user_results = await retrieve_chunks(
+            user_id=OTHER_USER_ID,
+            question=TEST_QUESTION,
+            topic_id=topic_id,
+            note_id=note_id,
+            match_threshold=-1.0,
+            match_count=20,
+        )
+
+        assert other_user_results == [], (
+            "A different user must not retrieve another "
+            "user's note chunks."
+        )
+
+        print("PASS: Cross-user retrieval blocked.")
+
+        # 9. Test invalid input.
+        print("\n[8] Testing input validation.")
 
         try:
+
             await retrieve_chunks(
                 user_id=TEST_USER_ID,
                 question="   ",
@@ -301,11 +423,22 @@ async def test_retrieval():
 
     finally:
 
-        # Always remove temporary test data.
-        if topic_id is not None and note_id is not None:
-            await cleanup_test_data(topic_id, note_id)
+        try:
+            # Always remove temporary test data.
+            if (
+                pool_open
+                and topic_id is not None
+                and note_id is not None
+                and second_note_id is not None
+            ):
+                await cleanup_test_data(
+                    topic_id,
+                    [note_id, second_note_id],
+                )
 
-        await close_db_pool()
+        finally:
+            if pool_open:
+                await close_db_pool()
 
 
 if __name__ == "__main__":
